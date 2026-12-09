@@ -33,7 +33,7 @@ export function QueryTabs({
 
   return (
     <nav
-      className="scroll-thin relative flex gap-6 overflow-x-auto border-b border-border"
+      className={tabStripClass}
       aria-label={ariaLabel}
     >
       {options.map((opt) => {
@@ -60,10 +60,19 @@ export function QueryTabs({
   );
 }
 
+/**
+ * The strip the tabs sit in. Its baseline is an inset shadow, not a border, so
+ * the active tab's underline can sit on top of it without the tab overhanging
+ * the strip: an overhang of even 1px makes a horizontal scroller grow a
+ * vertical scrollbar.
+ */
+export const tabStripClass =
+  "scroll-thin relative flex gap-6 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--border)]";
+
 /** Underline tab look shared with the Market intelligence section tabs. */
 export function tabClass(active: boolean): string {
   return cn(
-    "-mb-px flex shrink-0 items-baseline gap-2 border-b-2 pb-3 text-sm font-medium transition-colors duration-150 focus-visible:-outline-offset-2",
+    "flex shrink-0 items-baseline gap-2 border-b-2 pb-3 text-sm font-medium transition-colors duration-150 focus-visible:-outline-offset-2",
     active
       ? "border-foreground text-foreground"
       : "border-transparent text-secondary hover:text-foreground",

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { tabClass } from "@/components/query-tabs";
+import { tabClass, tabStripClass } from "@/components/query-tabs";
 
 const TABS = [
   { href: "/intelligence", label: "Priorities" },
@@ -20,7 +20,7 @@ export function IntelligenceTabs() {
   return (
     <nav
       aria-label="Market intelligence sections"
-      className="scroll-thin relative mb-6 flex gap-6 overflow-x-auto border-b border-border"
+      className={`${tabStripClass} mb-6`}
     >
       {TABS.map((tab) => {
         const active =
