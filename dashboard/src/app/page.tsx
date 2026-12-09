@@ -1,269 +1,723 @@
 import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 
-import { SectionHeading } from "@/components/ui/misc";
-import { SystemGraph } from "@/components/system-graph";
-import { cn, formatDate, formatINR } from "@/lib/format";
-import { cadenceLabel, HEALTH_STYLE, judgeFreshness, type Health } from "@/lib/health";
+import { DailySpendChart } from "@/components/charts/daily-spend-chart";
+import { Sparkline } from "@/components/charts/sparkline";
+import { Card } from "@/components/ui/card";
+import { EmptyState, KpiCard, KpiStrip, PageHeader } from "@/components/ui/misc";
+import { MoreLink, PanelHeader } from "@/components/ui/panel";
+import {
+  Delta,
+  HEALTH_TONE,
+  HEALTH_WORDS,
+  StatusIcon,
+  toneText,
+  type Tone,
+} from "@/components/ui/status";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { UnavailableBanner } from "@/components/ui/unavailable-banner";
 import {
   getCeFreshness,
   getLatestGenerationRunStatus,
-  getLeadQualityHeadline,
-  getReviewQueuePressure,
+  getLeadQualityScores,
+  getSegmentsSummary,
   getUnregisteredCampaigns,
   getValueLedgerHeadline,
   type CeFreshnessRow,
 } from "@/lib/ce-queries";
-import { getPmisFreshness } from "@/lib/pmis-queries";
-import { buildSystemGraph } from "@/lib/graph";
+import { cn, formatCount, formatDate, formatINR, formatRupees } from "@/lib/format";
+import { judgeFreshness, worstHealth, type Health } from "@/lib/health";
+import {
+  buildOverview,
+  compareSignals,
+  describeSignal,
+  metricLabel,
+  segmentColor,
+  signalTone,
+  writeHeadline,
+} from "@/lib/overview";
+import { getPmisAnomalies, getPmisSegmentTrend, type PmisAnomalyRow } from "@/lib/pmis-queries";
+import { attempt } from "@/lib/attempt";
+import { getExecPriorities, getMarketResearchFreshness, type ExecPriority } from "@/lib/queries";
+import { getPmisFreshnessOnce, getReviewPressureOnce } from "@/lib/shell";
 
 export const dynamic = "force-dynamic";
 
-function VitalTile({
-  label,
-  value,
-  hint,
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}`;
+}
+
+/** A row in the "Needs attention" list: a status mark, a sentence, a line of detail, and where it leads. */
+function AttentionRow({
+  tone,
+  status,
+  title,
+  detail,
   href,
-  tone = "default",
 }: {
-  label: string;
-  value: React.ReactNode;
-  hint?: React.ReactNode;
+  tone: Tone;
+  /** The state in words for a screen reader; the icon carries it visually. */
+  status: string;
+  title: string;
+  detail: string;
   href: string;
-  tone?: "default" | "success" | "warning" | "danger";
 }) {
-  const valueColor =
-    tone === "success"
-      ? "text-success"
-      : tone === "warning"
-        ? "text-warning"
-        : tone === "danger"
-          ? "text-danger"
-          : "text-foreground";
   return (
-    <Link
-      href={href}
-      className="group relative overflow-hidden rounded-2xl border border-white/[.08] bg-[linear-gradient(145deg,rgba(255,255,255,.055),rgba(255,255,255,.012))] p-5 shadow-[0_16px_45px_rgba(0,0,0,.22)] transition duration-300 before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-violet-200/50 before:to-transparent hover:-translate-y-1 hover:border-accent/35"
-    >
-      <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-        {label}
-      </p>
-      <p className={cn("mt-1 text-2xl font-semibold tracking-tight tabular-nums", valueColor)}>
-        {value}
-      </p>
-      {hint ? <p className="mt-0.5 text-[11px] text-muted">{hint}</p> : null}
-      <p className="mt-2 text-[11px] font-medium text-accent opacity-0 transition-opacity group-hover:opacity-100">
-        View →
-      </p>
-    </Link>
+    <li className="border-t border-line-soft first:border-t-0">
+      <Link
+        href={href}
+        className="grid grid-cols-[18px_minmax(0,1fr)_16px] items-start gap-3 px-6 py-3 transition-colors duration-150 hover:bg-raised"
+      >
+        <StatusIcon tone={tone} className="mt-px" />
+        <span className="min-w-0">
+          <span className="block font-medium text-foreground">
+            <span className="sr-only">{status}: </span>
+            {title}
+          </span>
+          <span className="block text-[13px] text-muted">{detail}</span>
+        </span>
+        <ChevronRight aria-hidden="true" strokeWidth={1.5} className="mt-0.5 h-4 w-4 text-muted" />
+      </Link>
+    </li>
   );
 }
 
-export default async function HomePage() {
-  // One run-status fetch shared by the strip below and the graph, so a render
-  // can't show "failed" in one and "healthy" in the other.
-  const runStatus = getLatestGenerationRunStatus();
-  const [freshness, pmisLatest, lastRunStatus, pressure, ledger, leadQuality, unregistered, graph] =
-    await Promise.all([
-      getCeFreshness(),
-      getPmisFreshness(),
-      runStatus,
-      getReviewQueuePressure(),
-      getValueLedgerHeadline(),
-      getLeadQualityHeadline(),
-      getUnregisteredCampaigns(),
-      buildSystemGraph(runStatus),
-    ]);
+/** One stage of the research, generation, review, results loop. */
+function Stage({
+  step,
+  name,
+  fact,
+  tone,
+  state,
+  href,
+}: {
+  step: number;
+  name: string;
+  fact: string;
+  tone: Tone;
+  state: string;
+  href: string;
+}) {
+  return (
+    <li className="bg-surface">
+      <Link
+        href={href}
+        className="block h-full px-6 py-4 transition-colors duration-150 hover:bg-raised focus-visible:-outline-offset-2"
+      >
+        <span className="block text-xs leading-4 text-muted">
+          {step}. {name}
+        </span>
+        <span className="mt-1 block font-medium text-foreground">{fact}</span>
+        <span className={cn("mt-2 flex items-center gap-1.5 text-[13px]", toneText(tone))}>
+          <StatusIcon tone={tone} className="h-4 w-4" />
+          {state}
+        </span>
+      </Link>
+    </li>
+  );
+}
 
-  // pmis_daily_segment_facts has no system-graph node — it only rolls up into
-  // the Performance department — so when it froze at 2026-10-15 (LinkedIn API
-  // version sunset, 2026-10-27 incident) Performance went amber with no visible
-  // stale child. Listing it beside the ce_* tables (and in the Pipeline Health
-  // counts, which read the same list) makes the cause visible. It stays out of
-  // ce-queries.ts FRESHNESS_SOURCES because that list mirrors the Generation
-  // pipeline's own ce_* schemas; this reuses the same getPmisFreshness query
-  // the graph already runs.
-  const tables: CeFreshnessRow[] = [
+export default async function OverviewPage() {
+  const [
+    trend,
+    quality,
+    anomalies,
+    pressure,
+    reviewSegments,
+    ledger,
+    unregistered,
+    freshness,
+    pmisLatest,
+    runStatus,
+    research,
+    prioritiesRead,
+  ] = await Promise.all([
+    getPmisSegmentTrend(30),
+    getLeadQualityScores(200),
+    getPmisAnomalies(30),
+    getReviewPressureOnce(),
+    getSegmentsSummary(),
+    getValueLedgerHeadline(),
+    getUnregisteredCampaigns(),
+    getCeFreshness(),
+    getPmisFreshnessOnce(),
+    getLatestGenerationRunStatus(),
+    getMarketResearchFreshness(),
+    // getExecPriorities throws on a failed read; the Overview degrades to a notice instead.
+    attempt<ExecPriority[]>(getExecPriorities, []),
+  ]);
+  const priorities = { rows: prioritiesRead.value, error: prioritiesRead.error };
+
+  const overview = buildOverview(trend.rows, quality.rows);
+  const headline = anomalies.error ? writeHeadline(overview, []) : writeHeadline(overview, anomalies.rows);
+  const firstDate = overview.dates[0] ?? null;
+  const lastDate = overview.dates[overview.dates.length - 1] ?? null;
+  const hasResults = !trend.error && overview.dates.length > 0;
+
+  // ---- Signals: the anomaly run, most adverse first -------------------------
+  const signals = [...anomalies.rows].sort(compareSignals);
+  const signalRunDate = anomalies.rows[0]?.run_date ?? null;
+  const signalBySegment = new Map<string, PmisAnomalyRow>();
+  for (const s of signals) {
+    const key = (s.entity ?? "").trim().toLowerCase();
+    if (key && !signalBySegment.has(key)) signalBySegment.set(key, s);
+  }
+
+  // ---- Pipeline: every source judged on one clock reading -------------------
+  const sources: CeFreshnessRow[] = [
     ...freshness,
     { table: "pmis_daily_segment_facts", latest_date: pmisLatest },
   ];
+  const judged = judgeFreshness(sources);
+  const healthOfTable = (table: string): Health =>
+    judged.find((j) => j.table === table)?.health ?? "unknown";
+  const dateOfTable = (table: string): string | null =>
+    judged.find((j) => j.table === table)?.latest_date ?? null;
+  const researchJudged = judgeFreshness(research);
+  // Same set the Pipeline page lists, so the two counts agree.
+  const sourceCount = judged.length + researchJudged.length;
+  const freshCount = [...judged, ...researchJudged].filter((j) => j.health === "healthy").length;
 
-  // Every tile is judged against its own cadence SLA on one clock reading;
-  // a failed latest generation run still overrides generation_runs' health.
-  const healths = judgeFreshness(tables).map((h) =>
-    h.table === "generation_runs" && lastRunStatus === "failed"
-      ? { ...h, health: "failed" as Health, detail: `latest run failed · ${h.detail}` }
-      : h,
-  );
-  const healthyCount = healths.filter((h) => h.health === "healthy").length;
-  const staleCount = healths.filter((h) => h.health === "stale").length;
-  const failedCount = healths.filter((h) => h.health === "failed").length;
-  const unknownCount = healths.filter((h) => h.health === "unknown").length;
+  const researchHealth = worstHealth(researchJudged.map((r) => r.health));
+  const researchDate = research.map((r) => r.latest_date).filter(Boolean).sort().pop() ?? null;
+
+  const generationDate = dateOfTable("generation_runs");
+  const generationHealth: Health =
+    runStatus === "failed" ? "failed" : healthOfTable("generation_runs");
+  const generationState =
+    runStatus === "failed"
+      ? "Latest run failed"
+      : runStatus === "partial"
+        ? "Latest run finished with steps incomplete"
+        : HEALTH_WORDS[generationHealth];
+  const generationTone: Tone =
+    runStatus === "partial" && generationHealth === "healthy" ? "warn" : HEALTH_TONE[generationHealth];
+
+  // The review count comes from three tables. With one or two unreachable the
+  // total is a floor, not the count, and the page says so.
+  const reviewKnown = pressure.unavailable.length < 3;
+  const reviewPartial = reviewKnown && pressure.unavailable.length > 0;
+  const atLeast = reviewPartial ? "At least " : "";
+  const unchecked = [
+    !reviewKnown ? "the review queue" : reviewPartial ? "part of the review queue" : null,
+    unregistered.error ? "the campaign registry" : null,
+    ledger.error ? "the waste ledger" : null,
+  ].filter((x): x is string => x !== null);
+  const performanceHealth = healthOfTable("pmis_daily_segment_facts");
 
   const ledgerRow = ledger.rows[0] ?? null;
-  const lqRow = leadQuality.rows[0] ?? null;
-
-  const anyLiveData = healths.some((h) => h.latest_date !== null);
+  const pendingSegments = reviewSegments.rows.filter((s) => s.pending_count > 0);
 
   return (
-    <div className="space-y-10">
-      {/* Vital signs — small, calm tiles (vision §2) */}
-      <section>
-        <SectionHeading
-          title="System pulse"
-          description="Live operational signals from across the intelligence loop. Every metric links to its source records."
-        />
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <VitalTile
-            label="Pipeline Health"
-            href="/runs"
-            value={
-              anyLiveData ? (
-                <span className="flex items-baseline gap-2 text-lg">
-                  <span className="text-success">{healthyCount} fresh</span>
-                  <span className={staleCount > 0 ? "text-warning" : "text-muted/50"}>
-                    {staleCount} stale
-                  </span>
-                  <span className={failedCount > 0 ? "text-danger" : "text-muted/50"}>
-                    {failedCount} failed
-                  </span>
-                </span>
-              ) : (
-                <span className="text-lg text-muted">no data yet</span>
-              )
-            }
-            hint={
-              unknownCount > 0
-                ? `${unknownCount} table${unknownCount === 1 ? "" : "s"} never populated`
-                : "all tables reporting"
-            }
-            tone={failedCount > 0 ? "danger" : staleCount > 0 ? "warning" : "default"}
-          />
-          <VitalTile
-            label="Review Queue"
-            href="/generation?status=proposed"
-            value={
-              pressure.unavailable.length === 3 ? (
-                <span className="text-lg text-muted">no data yet</span>
-              ) : (
-                pressure.total.toLocaleString("en-IN")
-              )
-            }
-            hint={
-              pressure.unavailable.length === 3
-                ? "pipeline hasn't run live"
-                : `${pressure.keywordCandidates} keywords · ${pressure.adCopyDrafts} drafts · ${pressure.audienceAngles} angles${pressure.unavailable.length > 0 ? ` · ${pressure.unavailable.length} table(s) unreachable` : ""}`
-            }
-            tone={pressure.total > 0 ? "warning" : "default"}
-          />
-          <VitalTile
-            label="Value Ledger"
-            href="/runs"
-            value={
-              ledger.error || !ledgerRow ? (
-                <span className="text-lg text-muted">no data yet</span>
-              ) : ledgerRow.flaggedInrLatestRun !== null ? (
-                formatINR(ledgerRow.flaggedInrLatestRun)
-              ) : (
-                <span className="text-lg text-muted">—</span>
-              )
-            }
-            hint={
-              ledger.error || !ledgerRow
-                ? "value_ledger not populated"
-                : `flagged waste, latest run (${formatDate(ledgerRow.latestRunDate)})${
-                    ledgerRow.realizedInrToDate !== null
-                      ? ` · ${formatINR(ledgerRow.realizedInrToDate)} realized`
-                      : " · nothing realized yet"
-                  }`
-            }
-            tone={ledgerRow?.flaggedInrLatestRun ? "success" : "default"}
-          />
-          <VitalTile
-            label="Unregistered Campaigns"
-            href="/registry?unregistered=1"
-            value={
-              unregistered.error ? (
-                <span className="text-lg text-muted">no data yet</span>
-              ) : (
-                unregistered.rows.length.toLocaleString("en-IN")
-              )
-            }
-            hint={
-              unregistered.error
-                ? "registry/content tables unreachable"
-                : unregistered.rows.length > 0
-                  ? "attribution degraded — warn-first"
-                  : "all generated content resolves through the registry"
-            }
-            tone={unregistered.rows.length > 0 ? "danger" : "default"}
-          />
-        </div>
+    <>
+      <PageHeader
+        title="Overview"
+        description={
+          !hasResults
+            ? "Spend, leads and lead quality by segment"
+            : overview.scoredPeriod
+              ? `Totals for ${formatDate(overview.scoredPeriod.start)} to ${formatDate(overview.scoredPeriod.end)}, daily figures for ${formatDate(firstDate)} to ${formatDate(lastDate)}`
+              : `${formatDate(firstDate)} to ${formatDate(lastDate)}, all segments`
+        }
+      />
 
-        {lqRow || leadQuality.error ? (
-          <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <VitalTile
-              label="Quality Leads"
-              href="/performance"
-              value={
-                lqRow?.totalQualityLeads !== null && lqRow
-                  ? lqRow.totalQualityLeads!.toLocaleString("en-IN")
-                  : "no data yet"
-              }
-              hint={
-                lqRow
-                  ? `of ${lqRow.totalLeads?.toLocaleString("en-IN") ?? "—"} leads · period to ${formatDate(lqRow.periodEnd)}`
-                  : "lead_quality_scores not populated"
-              }
-            />
-            <VitalTile
-              label="Blended CPQL"
-              href="/performance"
-              value={lqRow?.blendedCpqlInr !== null && lqRow ? formatINR(lqRow.blendedCpqlInr) : "—"}
-              hint="segment-level only — per-campaign CPQL pending registry confirmation"
+      {headline ? (
+        <p className="mb-6 max-w-[46rem] text-balance text-2xl font-medium leading-8 tracking-[-0.01em] text-foreground">
+          {headline.lead}
+          {headline.exception ? <span className="text-warning"> {headline.exception}</span> : null}
+        </p>
+      ) : null}
+
+      {trend.error ? (
+        <div className="mb-5">
+          <UnavailableBanner label="pmis_daily_segment_facts" error={trend.error} />
+        </div>
+      ) : null}
+
+      {/* Headline figures */}
+      <KpiStrip className="mb-5">
+        <KpiCard
+          label="Spend"
+          value={hasResults || overview.scoredPeriod ? formatINR(overview.totals.spend) : "—"}
+          hint={
+            <span className="flex flex-wrap items-center gap-x-1.5">
+              <Delta change={overview.spend7.change} />
+              vs prior 7 days
+            </span>
+          }
+        />
+        <KpiCard
+          label="Leads"
+          value={formatCount(overview.totals.leads)}
+          hint={
+            <span className="flex flex-wrap items-center gap-x-1.5">
+              <Delta change={overview.leads7.change} />
+              vs prior 7 days
+            </span>
+          }
+        />
+        <KpiCard
+          label="Quality leads"
+          value={formatCount(overview.totals.qualityLeads)}
+          hint={
+            overview.totals.qualityRate !== null
+              ? `${(overview.totals.qualityRate * 100).toFixed(1)}% of all leads`
+              : "Lead quality has not been scored yet"
+          }
+        />
+        <KpiCard
+          label="Cost per quality lead"
+          value={formatRupees(overview.totals.cpql)}
+          hint={
+            <span className="flex flex-wrap items-center gap-x-1.5">
+              Cost per lead
+              <Delta change={overview.costPerLead7.change} goodWhen="down" />
+              vs prior 7 days
+            </span>
+          }
+        />
+      </KpiStrip>
+
+      {/* Daily spend beside what needs attention */}
+      <div className="mb-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_384px]">
+        <Card className="min-w-0">
+          <PanelHeader title="Daily spend" description="All segments, rupees per day">
+            <ul className="flex gap-4 text-xs text-muted">
+              <li className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm bg-accent" />
+                Last 7 days
+              </li>
+              <li className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm bg-chart-bar" />
+                Earlier
+              </li>
+            </ul>
+          </PanelHeader>
+          <div className="px-6 pb-5 pt-4">
+            <DailySpendChart
+              data={overview.dates.map((date, i) => ({ date, spend: overview.dailySpend[i] }))}
             />
           </div>
+        </Card>
+
+        <Card>
+          <PanelHeader
+            title="Needs attention"
+            description={signalRunDate ? `Signals from ${formatDate(signalRunDate)}` : undefined}
+          >
+            <MoreLink href="/performance#signals">All signals</MoreLink>
+          </PanelHeader>
+          <ul className="py-2">
+            {anomalies.error ? (
+              <li className="px-6 py-3 text-[13px] text-muted">
+                Signals could not be read, so none are listed here.
+              </li>
+            ) : signals.length === 0 ? (
+              <li className="px-6 py-3 text-[13px] text-muted">
+                No segment is outside its baseline in the latest run.
+              </li>
+            ) : (
+              signals.slice(0, 3).map((s, i) => {
+                const text = describeSignal(s);
+                return (
+                  <AttentionRow
+                    key={`${s.entity}-${s.metric}-${i}`}
+                    tone={text.tone}
+                    status={text.status}
+                    title={text.title}
+                    detail={text.detail}
+                    href="/performance#signals"
+                  />
+                );
+              })
+            )}
+            {reviewKnown && pressure.total > 0 ? (
+              <AttentionRow
+                tone="waiting"
+                status="Waiting"
+                title={`${atLeast}${plural(pressure.total, "item")} waiting for review`}
+                detail={`${plural(pressure.keywordCandidates, "keyword")}, ${pressure.adCopyDrafts.toLocaleString("en-IN")} ad copy, ${plural(pressure.audienceAngles, "audience angle")}`}
+                href="/generation?status=proposed"
+              />
+            ) : null}
+            {!unregistered.error && unregistered.rows.length > 0 ? (
+              <AttentionRow
+                tone="warn"
+                status="Warning"
+                title={`${plural(unregistered.rows.length, "campaign")} missing from the registry`}
+                detail="Their results cannot be attributed to a program until they are registered"
+                href="/registry?unregistered=1"
+              />
+            ) : null}
+            {ledgerRow && ledgerRow.flaggedInrLatestRun ? (
+              <AttentionRow
+                tone="info"
+                status="Note"
+                title={`${formatINR(ledgerRow.flaggedInrLatestRun)} of spend flagged as waste`}
+                detail={`From the ${formatDate(ledgerRow.latestRunDate)} keyword run, ${
+                  ledgerRow.realizedInrToDate
+                    ? `${formatINR(ledgerRow.realizedInrToDate)} recovered so far`
+                    : "nothing recorded as recovered yet"
+                }`}
+                href="/runs"
+              />
+            ) : null}
+            {unchecked.length > 0 ? (
+              <li className="border-t border-line-soft px-6 py-3 text-[13px] text-muted">
+                Could not be checked: {unchecked.join(", ")}.
+              </li>
+            ) : null}
+          </ul>
+        </Card>
+      </div>
+
+      {/* Segment ledger */}
+      <Card className="mb-5">
+        <PanelHeader
+          title="Segments"
+          description={
+            overview.scoredPeriod
+              ? `Ranked by spend, ${formatDate(overview.scoredPeriod.start)} to ${formatDate(overview.scoredPeriod.end)}`
+              : "Ranked by spend"
+          }
+        >
+          <MoreLink href="/performance">Open Performance</MoreLink>
+        </PanelHeader>
+        {quality.error ? (
+          <div className="px-6 pt-4">
+            <UnavailableBanner label="ce_lead_quality_scores" error={quality.error} />
+          </div>
         ) : null}
-      </section>
+        {overview.segments.length === 0 ? (
+          <div className="p-6">
+            <EmptyState message="No segment results to show yet." />
+          </div>
+        ) : (
+          <div
+            role="region"
+            aria-label="Segments"
+            tabIndex={0}
+            className="scroll-thin relative mt-2 overflow-x-auto focus-visible:-outline-offset-2"
+          >
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Segment</TableHead>
+                  <TableHead numeric>Spend</TableHead>
+                  <TableHead numeric>Share of spend</TableHead>
+                  <TableHead numeric>Leads</TableHead>
+                  <TableHead numeric>Quality leads</TableHead>
+                  <TableHead numeric>Quality rate</TableHead>
+                  <TableHead numeric>
+                    Cost per
+                    <br />
+                    quality lead
+                  </TableHead>
+                  <TableHead numeric>
+                    Daily spend,
+                    <br />
+                    {overview.dates.length} days
+                  </TableHead>
+                  <TableHead numeric>
+                    Spend, last 7 days
+                    <br />
+                    vs prior 7
+                  </TableHead>
+                  <TableHead>Signal</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {overview.segments.map((s) => {
+                  const sig = signalBySegment.get(s.segment.trim().toLowerCase());
+                  const sigTone = sig ? signalTone(sig) : null;
+                  const sigPct = sig && sig.pct_change !== null ? Math.round(Math.abs(sig.pct_change)) : 0;
+                  return (
+                    <TableRow key={s.segment}>
+                      <TableCell rowHeader className="whitespace-nowrap font-medium text-foreground">
+                        <span
+                          aria-hidden="true"
+                          className="mr-2.5 inline-block h-2 w-2 rounded-full"
+                          style={{ backgroundColor: segmentColor(s.segment) }}
+                        />
+                        {s.segment}
+                      </TableCell>
+                      <TableCell numeric>
+                        {formatINR(s.spend)}
+                        {s.share === null ? (
+                          <span className="block text-xs text-muted">
+                            {overview.dates.length} days, not scored
+                          </span>
+                        ) : null}
+                      </TableCell>
+                      <TableCell numeric>
+                        {s.share === null ? (
+                          "—"
+                        ) : (
+                          <span className="inline-flex items-center justify-end gap-2">
+                            {Math.round(s.share * 100)}%
+                            <span
+                              aria-hidden="true"
+                              className="block h-1 w-14 overflow-hidden rounded-sm bg-sunken"
+                            >
+                              <span
+                                className="block h-1 rounded-sm bg-secondary"
+                                style={{ width: `${Math.max(s.share * 100, 2)}%` }}
+                              />
+                            </span>
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell numeric>{formatCount(s.leads)}</TableCell>
+                      <TableCell numeric>{formatCount(s.qualityLeads)}</TableCell>
+                      <TableCell numeric>
+                        {s.qualityRate !== null ? `${Math.round(s.qualityRate * 100)}%` : "—"}
+                      </TableCell>
+                      <TableCell numeric className="font-medium text-foreground">
+                        {formatRupees(s.cpql)}
+                      </TableCell>
+                      <TableCell numeric>
+                        <Sparkline
+                          values={s.series}
+                          label={`Daily spend over ${s.series.length} days, ${formatRupees(s.series[s.series.length - 1])} on the latest day`}
+                        />
+                      </TableCell>
+                      <TableCell numeric>
+                        <Delta change={s.spend7.change} />
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-[13px]">
+                        {sig && sigTone ? (
+                          <span className={cn("inline-flex items-center gap-1.5", toneText(sigTone))}>
+                            <StatusIcon tone={sigTone} className="h-4 w-4" />
+                            <span className="sr-only">{describeSignal(sig).status}: </span>
+                            {metricLabel(sig.metric).replace(/^./, (c) => c.toUpperCase())}
+                            {sig.pct_change !== null && sigPct > 0
+                              ? ` ${sig.pct_change > 0 ? "+" : "−"}${sigPct}%`
+                              : ""}
+                          </span>
+                        ) : (
+                          <span className="text-muted">
+                            {anomalies.error ? "Not available" : "No signal"}
+                          </span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+                <TableRow>
+                  <TableCell className="border-t border-border bg-raised font-semibold text-foreground">
+                    All segments
+                  </TableCell>
+                  <TableCell numeric className="border-t border-border bg-raised font-semibold text-foreground">
+                    {formatINR(overview.totals.spend)}
+                  </TableCell>
+                  <TableCell className="border-t border-border bg-raised" />
+                  <TableCell numeric className="border-t border-border bg-raised font-semibold text-foreground">
+                    {formatCount(overview.totals.leads)}
+                  </TableCell>
+                  <TableCell numeric className="border-t border-border bg-raised font-semibold text-foreground">
+                    {formatCount(overview.totals.qualityLeads)}
+                  </TableCell>
+                  <TableCell numeric className="border-t border-border bg-raised font-semibold text-foreground">
+                    {overview.totals.qualityRate !== null
+                      ? `${Math.round(overview.totals.qualityRate * 100)}%`
+                      : "—"}
+                  </TableCell>
+                  <TableCell numeric className="border-t border-border bg-raised font-semibold text-foreground">
+                    {formatRupees(overview.totals.cpql)}
+                  </TableCell>
+                  <TableCell className="border-t border-border bg-raised" />
+                  <TableCell numeric className="border-t border-border bg-raised">
+                    <Delta change={overview.spend7.change} />
+                  </TableCell>
+                  <TableCell className="border-t border-border bg-raised" />
+                </TableRow>
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </Card>
 
-      {/* Live system graph (vision §2, §2b) — nodes/edges/bots computed server-side in lib/graph.ts */}
-      <section>
-        <SectionHeading
-          title="Neural system diagnostics"
-          description="Your MIS visualized as a living machine. Each health marker is a real pipeline or data surface—select one to inspect it."
-        />
-        <SystemGraph nodes={graph.nodes} edges={graph.edges} bots={graph.bots} />
-      </section>
+      {/* Waiting on people, and what the market research says */}
+      <div className="mb-5 grid gap-5 lg:grid-cols-2">
+        <Card>
+          <PanelHeader
+            title="Waiting for review"
+            description={
+              !reviewKnown
+                ? undefined
+                : reviewSegments.error
+                  ? `${atLeast}${plural(pressure.total, "item")}`
+                  : `${atLeast}${plural(pressure.total, "item")} across ${plural(pendingSegments.length, "segment")}`
+            }
+          >
+            <MoreLink href="/generation?status=proposed">Open queue</MoreLink>
+          </PanelHeader>
+          {reviewSegments.error ? (
+            <div className="px-6 pb-5 pt-4">
+              <UnavailableBanner label="review queue" error={reviewSegments.error} />
+            </div>
+          ) : pendingSegments.length === 0 ? (
+            <p className="px-6 pb-5 pt-4 text-[13px] text-muted">Nothing is waiting for a decision.</p>
+          ) : (
+            <div
+              role="region"
+              aria-label="Waiting for review, by segment"
+              tabIndex={0}
+              className="scroll-thin relative mt-2 overflow-x-auto focus-visible:-outline-offset-2"
+            >
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Segment</TableHead>
+                    <TableHead numeric>Campaigns</TableHead>
+                    <TableHead numeric>Waiting</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {pendingSegments.map((s) => (
+                    <TableRow key={s.segment}>
+                      <TableCell rowHeader className="font-medium text-foreground">
+                        <span
+                          aria-hidden="true"
+                          className="mr-2.5 inline-block h-2 w-2 rounded-full"
+                          style={{ backgroundColor: segmentColor(s.segment) }}
+                        />
+                        <Link
+                          href={`/generation/${encodeURIComponent(s.segment)}`}
+                          className="underline decoration-[var(--chart-axis)] underline-offset-4 transition-colors duration-150 hover:decoration-foreground"
+                        >
+                          {s.segment}
+                        </Link>
+                      </TableCell>
+                      <TableCell numeric>{formatCount(s.campaign_count)}</TableCell>
+                      <TableCell numeric className="font-medium text-foreground">
+                        {formatCount(s.pending_count)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </Card>
 
-      {/* Per-table freshness strip — the honest data behind "pipeline health" */}
-      <section>
-        <SectionHeading
-          title="Table Freshness"
-          description="MAX(run_date / snapshot_date / date) per Generation-dept table, plus the PMIS segment facts behind Performance. Each table is judged against its own cadence SLA (daily / weekly / on demand); hover a tile for details. Unreachable tables show as “no data yet”, never as zero."
-        />
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-          {healths.map((h) => {
-            const style = HEALTH_STYLE[h.health];
-            return (
-              <div
-                key={h.table}
-                title={h.detail}
-                className="flex items-center gap-2.5 rounded-lg border border-border bg-surface px-3 py-2.5"
-              >
-                <span className={cn("h-2 w-2 shrink-0 rounded-full", style.dot)} />
-                <div className="min-w-0 leading-tight">
-                  <p className="truncate font-mono text-[11px] text-foreground/80">
-                    {h.table}
-                  </p>
-                  <p className={cn("text-[11px]", style.text)}>
-                    {h.latest_date ? formatDate(h.latest_date) : style.label}
-                  </p>
-                  <p className="truncate text-[10px] text-muted">{cadenceLabel(h.table)}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-    </div>
+        <Card>
+          <PanelHeader
+            title="Market priorities"
+            description={
+              priorities.rows[0]?.run_date
+                ? `Research run of ${formatDate(priorities.rows[0].run_date)}`
+                : undefined
+            }
+          >
+            <MoreLink href="/intelligence">
+              {priorities.rows.length > 0 ? `All ${priorities.rows.length}` : "Open"}
+            </MoreLink>
+          </PanelHeader>
+          {priorities.error ? (
+            <div className="px-6 pb-5 pt-4">
+              <UnavailableBanner label="executive_summary" error={priorities.error} />
+            </div>
+          ) : priorities.rows.length === 0 ? (
+            <p className="px-6 pb-5 pt-4 text-[13px] text-muted">
+              The latest research run has no ranked priorities.
+            </p>
+          ) : (
+            <ol className="py-2">
+              {priorities.rows.slice(0, 3).map((p, i) => (
+                <li
+                  key={p.rank ?? i}
+                  className="grid grid-cols-[24px_minmax(0,1fr)] gap-3 border-t border-line-soft px-6 py-3 first:border-t-0"
+                >
+                  <span className="text-[13px] font-medium text-muted">{p.rank ?? i + 1}</span>
+                  <span className="min-w-0">
+                    <span className="block font-medium text-foreground">
+                      {p.direction ?? "Untitled priority"}
+                    </span>
+                    {p.actionable_insight ? (
+                      <span className="line-clamp-2 text-[13px] text-muted">{p.actionable_insight}</span>
+                    ) : null}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Card>
+      </div>
+
+      {/* The loop: research feeds generation, people review, results come back */}
+      <Card className="overflow-hidden">
+        <PanelHeader
+          title="How the system is running"
+          description={`${freshCount} of ${sourceCount} data sources are up to date`}
+        >
+          <MoreLink href="/runs">Pipeline</MoreLink>
+        </PanelHeader>
+        <ol className="mt-4 grid gap-px border-t border-line-soft bg-line-soft sm:grid-cols-2 xl:grid-cols-4">
+          <Stage
+            step={1}
+            name="Research"
+            fact={researchDate ? `Refreshed ${formatDate(researchDate)}` : "No research run recorded"}
+            tone={HEALTH_TONE[researchHealth]}
+            state={HEALTH_WORDS[researchHealth]}
+            href="/intelligence"
+          />
+          <Stage
+            step={2}
+            name="Generation"
+            fact={generationDate ? `Last run ${formatDate(generationDate)}` : "No run recorded"}
+            tone={generationTone}
+            state={generationState}
+            href="/runs"
+          />
+          <Stage
+            step={3}
+            name="Review"
+            fact={
+              !reviewKnown
+                ? "Queue could not be read"
+                : reviewPartial && pressure.total === 0
+                  ? "Part of the queue could not be read"
+                  : `${atLeast}${plural(pressure.total, "item")} waiting`
+            }
+            tone={!reviewKnown ? "waiting" : pressure.total > 0 || reviewPartial ? "waiting" : "good"}
+            state={
+              !reviewKnown
+                ? "Not reporting"
+                : pressure.total > 0
+                  ? "Needs a decision"
+                  : reviewPartial
+                    ? "Count is incomplete"
+                    : "Nothing waiting"
+            }
+            href="/generation?status=proposed"
+          />
+          <Stage
+            step={4}
+            name="Performance"
+            fact={pmisLatest ? `Spend and leads through ${formatDate(pmisLatest)}` : "No spend data recorded"}
+            tone={HEALTH_TONE[performanceHealth]}
+            state={HEALTH_WORDS[performanceHealth]}
+            href="/performance"
+          />
+        </ol>
+      </Card>
+
+      <p className="mt-4 max-w-[80ch] text-xs leading-5 text-muted">
+        Spend, leads, quality leads and cost per quality lead come from the lead quality scores for
+        the period shown above the segment table. A segment with no scores yet shows its daily
+        spend instead and is left out of the totals and the shares. The 7-day comparisons and the
+        chart use daily spend and daily IQLs. How a quality lead is defined is set in the scoring
+        pipeline, not on this page.
+      </p>
+    </>
   );
 }

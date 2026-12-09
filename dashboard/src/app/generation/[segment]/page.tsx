@@ -1,8 +1,8 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Breadcrumbs } from "@/components/breadcrumbs";
-import { SectionHeading, EmptyState } from "@/components/ui/misc";
-import { UnavailableBanner } from "@/components/ui/unavailable-banner";
+import { EmptyState, PageHeader } from "@/components/ui/misc";
 import {
   Table,
   TableBody,
@@ -12,9 +12,20 @@ import {
   TableRow,
   TableScroll,
 } from "@/components/ui/table";
+import { UnavailableBanner } from "@/components/ui/unavailable-banner";
 import { getCampaignsInSegment } from "@/lib/ce-queries";
+import { formatCount } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ segment: string }>;
+}): Promise<Metadata> {
+  const { segment } = await params;
+  return { title: `${decodeURIComponent(segment)} campaigns` };
+}
 
 export default async function SegmentPage({
   params,
@@ -27,27 +38,25 @@ export default async function SegmentPage({
   const campaigns = await getCampaignsInSegment(segment);
 
   return (
-    <div className="space-y-6">
-      <Breadcrumbs
-        items={[{ label: "Generation", href: "/generation" }, { label: segment }]}
-      />
-      <SectionHeading
-        title={`${segment} — Campaigns`}
-        description="Campaigns with generated keyword/copy/angle assets in the latest run for this segment."
+    <>
+      <Breadcrumbs items={[{ label: "Review queue", href: "/generation" }, { label: segment }]} />
+      <PageHeader
+        title={`${segment} campaigns`}
+        description="Campaigns in this segment with keywords, ad copy or audience angles in the latest run."
       />
 
       {campaigns.error ? (
-        <UnavailableBanner label="Generation-dept content tables" error={campaigns.error} />
+        <UnavailableBanner label="generated content tables" error={campaigns.error} />
       ) : campaigns.rows.length === 0 ? (
-        <EmptyState message={`No campaigns with generated content found for segment "${segment}".`} />
+        <EmptyState message={`No campaigns with generated content in the ${segment} segment.`} />
       ) : (
-        <TableScroll>
+        <TableScroll label="Campaigns in this segment">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Campaign</TableHead>
-                <TableHead>Assets</TableHead>
-                <TableHead>Pending Review</TableHead>
+                <TableHead numeric>Items</TableHead>
+                <TableHead numeric>Waiting for review</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -56,18 +65,17 @@ export default async function SegmentPage({
                   <TableCell>
                     <Link
                       href={`/generation/${encodeURIComponent(segment)}/${encodeURIComponent(c.campaign_name)}`}
-                      className="font-medium text-foreground hover:text-accent"
+                      className="break-words font-medium text-foreground hover:underline"
                     >
                       {c.campaign_name}
                     </Link>
                   </TableCell>
-                  <TableCell className="tabular-nums">{c.asset_count}</TableCell>
-                  <TableCell className="tabular-nums">
-                    {c.pending_count > 0 ? (
-                      <span className="font-medium text-warning">{c.pending_count}</span>
-                    ) : (
-                      <span className="text-muted">0</span>
-                    )}
+                  <TableCell numeric>{formatCount(c.asset_count)}</TableCell>
+                  <TableCell
+                    numeric
+                    className={c.pending_count > 0 ? "font-medium text-foreground" : "text-muted"}
+                  >
+                    {formatCount(c.pending_count)}
                   </TableCell>
                 </TableRow>
               ))}
@@ -75,6 +83,6 @@ export default async function SegmentPage({
           </Table>
         </TableScroll>
       )}
-    </div>
+    </>
   );
 }

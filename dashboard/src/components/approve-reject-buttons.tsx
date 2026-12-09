@@ -3,6 +3,8 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 
+import { Check, X } from "lucide-react";
+
 import { cn } from "@/lib/format";
 
 export type ReviewTable = "keyword_candidates" | "ad_copy_drafts" | "audience_angles";
@@ -16,17 +18,24 @@ export function ApproveRejectButtons({
   table,
   where,
   status,
+  label,
 }: {
   table: ReviewTable;
   where: Record<string, string>;
   status: string | null;
+  /** What the row is (the keyword, the headline), so each button has its own name for a screen reader. */
+  label?: string;
 }) {
   const router = useRouter();
   const [busy, setBusy] = React.useState<"approved" | "rejected" | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [saved, setSaved] = React.useState<"approved" | "rejected" | null>(null);
 
   async function act(next: "approved" | "rejected") {
+    // The buttons stay focusable while saving or once chosen, so guard here.
+    if (busy !== null || status === next) return;
     setError(null);
+    setSaved(null);
     setBusy(next);
     try {
       const res = await fetch("/api/generation/review", {
@@ -39,6 +48,7 @@ export function ApproveRejectButtons({
         throw new Error(data.error ?? `Request failed (${res.status})`);
       }
       router.refresh();
+      setSaved(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -48,39 +58,57 @@ export function ApproveRejectButtons({
 
   const isApproved = status === "approved";
   const isRejected = status === "rejected";
+  const approveWord = busy === "approved" ? "Saving" : isApproved ? "Approved" : "Approve";
+  const rejectWord = busy === "rejected" ? "Saving" : isRejected ? "Rejected" : "Reject";
+  const named = (word: string) => (label ? `${word} ${label}` : undefined);
+
+  const base =
+    "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] font-medium transition-colors duration-150 aria-disabled:cursor-not-allowed";
 
   return (
     <div className="flex flex-col items-start gap-1">
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-2">
         <button
           type="button"
-          disabled={busy !== null || isApproved}
+          aria-disabled={busy !== null || isApproved}
+          aria-pressed={isApproved}
+          aria-label={named(approveWord)}
           onClick={() => act("approved")}
           className={cn(
-            "rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed",
+            base,
             isApproved
-              ? "border-success/40 bg-success/15 text-success opacity-70"
-              : "border-success/30 bg-success/10 text-success hover:bg-success/20",
+              ? "border-transparent bg-success-soft text-success"
+              : "border-border bg-surface text-foreground hover:bg-sunken aria-disabled:opacity-60",
           )}
         >
-          {busy === "approved" ? "…" : isApproved ? "Approved" : "Approve"}
+          <Check aria-hidden="true" strokeWidth={1.5} className="h-4 w-4" />
+          {approveWord}
         </button>
         <button
           type="button"
-          disabled={busy !== null || isRejected}
+          aria-disabled={busy !== null || isRejected}
+          aria-pressed={isRejected}
+          aria-label={named(rejectWord)}
           onClick={() => act("rejected")}
           className={cn(
-            "rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed",
+            base,
             isRejected
-              ? "border-danger/40 bg-danger/15 text-danger opacity-70"
-              : "border-danger/30 bg-danger/10 text-danger hover:bg-danger/20",
+              ? "border-transparent bg-danger-soft text-danger"
+              : "border-border bg-surface text-secondary hover:bg-sunken hover:text-foreground aria-disabled:opacity-60",
           )}
         >
-          {busy === "rejected" ? "…" : isRejected ? "Rejected" : "Reject"}
+          {isRejected ? <X aria-hidden="true" strokeWidth={1.5} className="h-4 w-4" /> : null}
+          {rejectWord}
         </button>
       </div>
+      {/* Announces the result of a save; the visible change is the button itself. */}
+      <span role="status" className="sr-only">
+        {saved ? `${saved === "approved" ? "Approved" : "Rejected"}${label ? ` ${label}` : ""}. Saved.` : ""}
+      </span>
       {error ? (
-        <span className="max-w-56 text-[11px] leading-snug text-danger">{error}</span>
+        <span role="alert" className="max-w-56 text-xs leading-4 text-danger">
+          {error}
+        </span>
       ) : null}
     </div>
   );

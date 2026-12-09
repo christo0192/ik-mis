@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { cn } from "@/lib/format";
+import { tabClass } from "@/components/query-tabs";
 
 const TABS = [
-  { href: "/intelligence", label: "Overview" },
-  { href: "/intelligence/jobs", label: "Jobs" },
-  { href: "/intelligence/social", label: "Social" },
-  { href: "/intelligence/blog", label: "Blog" },
-  { href: "/intelligence/competitor", label: "Competitor" },
+  { href: "/intelligence", label: "Priorities" },
+  { href: "/intelligence/jobs", label: "Job market" },
+  { href: "/intelligence/social", label: "Social signals" },
+  { href: "/intelligence/blog", label: "Blog signals" },
+  { href: "/intelligence/competitor", label: "Competitors" },
 ];
 
 /** Condensed sub-tab strip for the Intelligence section (former standalone pages). */
@@ -19,8 +19,8 @@ export function IntelligenceTabs() {
 
   return (
     <nav
-      aria-label="Intelligence sections"
-      className="mb-6 flex flex-wrap gap-1 border-b border-border pb-0"
+      aria-label="Market intelligence sections"
+      className="scroll-thin relative mb-6 flex gap-6 overflow-x-auto border-b border-border"
     >
       {TABS.map((tab) => {
         const active =
@@ -32,12 +32,7 @@ export function IntelligenceTabs() {
             key={tab.href}
             href={tab.href}
             aria-current={active ? "page" : undefined}
-            className={cn(
-              "-mb-px rounded-t-md border-b-2 px-3 py-2 text-sm font-medium transition-colors",
-              active
-                ? "border-accent text-accent"
-                : "border-transparent text-muted hover:text-foreground",
-            )}
+            className={tabClass(active)}
           >
             {tab.label}
           </Link>

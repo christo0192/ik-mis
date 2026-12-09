@@ -1,23 +1,28 @@
+import { TriangleAlert } from "lucide-react";
+
 /**
- * Honest "this query didn't run" banner — distinct from EmptyState (which
- * means the query succeeded with zero rows). Used wherever a `ce_*` table
- * query returns a non-null `error` from `safeQuery`
- * (docs/dashboard-vision.md §5: never fake a clean empty state when the
- * underlying read actually failed).
+ * "This read did not run" notice, distinct from EmptyState (the read ran and
+ * returned nothing). Shown wherever a query comes back with an error from
+ * `safeQuery`, so a failed read is never dressed up as a clean zero.
  */
-export function UnavailableBanner({
-  label,
-  error,
-}: {
-  label: string;
-  error: string;
-}) {
+export function UnavailableBanner({ label, error }: { label: string; error: string }) {
   return (
-    <div className="rounded-xl border border-dashed border-warning/30 bg-warning/5 p-4 text-sm">
-      <p className="font-medium text-warning">
-        {label} — no data yet, pipeline hasn&apos;t run live
-      </p>
-      <p className="mt-1 text-xs leading-relaxed text-muted">{error}</p>
+    <div role="status" className="flex gap-3 rounded-xl border border-border bg-surface p-4">
+      <TriangleAlert
+        aria-hidden="true"
+        strokeWidth={1.5}
+        className="mt-0.5 h-[18px] w-[18px] shrink-0 text-warning-mark"
+      />
+      <div className="min-w-0">
+        <p className="font-medium text-foreground">
+          Could not read <span className="font-mono text-[13px]">{label}</span>
+        </p>
+        <p className="mt-0.5 text-[13px] text-muted">
+          Nothing is shown here rather than a zero. The pipeline may not have written this table
+          yet.
+        </p>
+        <p className="mt-2 break-words font-mono text-xs leading-5 text-muted">{error}</p>
+      </div>
     </div>
   );
 }
