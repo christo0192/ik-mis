@@ -1,9 +1,12 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Breadcrumbs } from "@/components/breadcrumbs";
-import { SectionHeading, EmptyState } from "@/components/ui/misc";
+import { Field } from "@/components/review/parts";
+import { EmptyState, PageHeader, SectionHeading } from "@/components/ui/misc";
+import { StatusLabel } from "@/components/ui/status";
 import { UnavailableBanner } from "@/components/ui/unavailable-banner";
-import { Badge, statusVariant, verdictVariant } from "@/components/ui/badge";
+import { Badge, sourceLabel, sourceVariant, statusVariant, verdictVariant } from "@/components/ui/badge";
 import {
   Table,
   TableBody,
@@ -20,17 +23,21 @@ import {
   getCampaignRegistryRow,
   getKeywordCandidates,
 } from "@/lib/ce-queries";
-import { formatDate } from "@/lib/format";
+import { formatCount, formatDate, humanize } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
-function MetaItem({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div>
-      <p className="text-[11px] font-medium uppercase tracking-wide text-muted">{label}</p>
-      <div className="mt-0.5 text-sm text-foreground/80">{value}</div>
-    </div>
-  );
+function StatusBadge({ status }: { status: string | null }) {
+  return <Badge variant={statusVariant(status)}>{status ? humanize(status) : "No status"}</Badge>;
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ campaign: string }>;
+}): Promise<Metadata> {
+  const { campaign } = await params;
+  return { title: decodeURIComponent(campaign) };
 }
 
 export default async function CampaignDetailPage({
@@ -52,66 +59,78 @@ export default async function CampaignDetailPage({
   const registryRow = registry.rows[0] ?? null;
 
   return (
-    <div className="space-y-6">
+    <>
       <Breadcrumbs
         items={[
-          { label: "Generation", href: "/generation" },
+          { label: "Review queue", href: "/generation" },
           { label: segment, href: `/generation/${encodeURIComponent(segment)}` },
           { label: campaignName },
         ]}
       />
-      <SectionHeading title={campaignName} description="Campaign detail — registry row, keyword candidates, ad copy drafts, and audience angles." />
+      <PageHeader
+        title={campaignName}
+        description="The registry entry for this campaign and everything generated for it in the latest run."
+        className="[&_h1]:break-words"
+      />
 
+      <div className="space-y-8">
       {registry.error ? (
         <UnavailableBanner label="ce_campaign_registry" error={registry.error} />
       ) : registryRow ? (
-        <div className="rounded-xl border border-border bg-surface p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted">Registry</p>
+        <div className="rounded-xl border border-border bg-surface px-6 py-5">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-[15px] font-semibold leading-5 text-foreground">Registry entry</h2>
             {registryRow.needs_attention ? (
-              <Badge variant="high">Needs attention</Badge>
+              <StatusLabel tone="warn">Needs attention</StatusLabel>
             ) : (
-              <Badge variant="success">Registered</Badge>
+              <StatusLabel tone="good">Registered</StatusLabel>
             )}
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <MetaItem label="Platform" value={registryRow.platform ?? "—"} />
-            <MetaItem label="Program" value={registryRow.program ?? "—"} />
-            <MetaItem label="Segment" value={registryRow.segment ?? "—"} />
-            <MetaItem label="Geo" value={registryRow.geo ?? "—"} />
-            <MetaItem label="Funnel stage" value={registryRow.funnel_stage ?? "—"} />
-            <MetaItem label="Platform campaign ID" value={registryRow.platform_campaign_id ?? "—"} />
-            <MetaItem label="Status" value={registryRow.status ?? "—"} />
-            <MetaItem label="Snapshot date" value={formatDate(registryRow.snapshot_date)} />
-          </div>
+          <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+            <Field label="Platform">{registryRow.platform ?? "—"}</Field>
+            <Field label="Program">{registryRow.program ?? "—"}</Field>
+            <Field label="Segment">{registryRow.segment ?? "—"}</Field>
+            <Field label="Geography">{registryRow.geo ?? "—"}</Field>
+            <Field label="Funnel stage">{registryRow.funnel_stage ?? "—"}</Field>
+            <Field label="Platform campaign ID">{registryRow.platform_campaign_id ?? "—"}</Field>
+            <Field label="Status">{registryRow.status ? humanize(registryRow.status) : "—"}</Field>
+            <Field label="Snapshot date">{formatDate(registryRow.snapshot_date)}</Field>
+          </dl>
         </div>
       ) : (
-        <div className="rounded-xl border border-dashed border-danger/30 bg-danger/5 p-4 text-sm">
-          <p className="font-medium text-danger">Not found in campaign_registry</p>
-          <p className="mt-1 text-xs leading-relaxed text-muted">
-            This campaign has generated assets but no registry row — CPQL/attribution is not
-            trustworthy at the campaign level for it yet (warn-first enforcement, see{" "}
-            <span className="font-mono">docs/campaign-naming-convention.md</span>).
+        <div className="rounded-xl border border-border bg-surface px-6 py-5">
+          <StatusLabel tone="bad" className="text-sm font-medium">
+            Not in the campaign registry
+          </StatusLabel>
+          <p className="mt-1 max-w-[72ch] text-[13px] text-muted">
+            This campaign has generated content but no registry row, so its cost per quality lead
+            and attribution cannot be trusted at campaign level until it is registered.
           </p>
         </div>
       )}
 
-      <section className="space-y-3">
-        <SectionHeading title="Keyword Candidates" />
+      <section>
+        <SectionHeading title="Keywords" />
         {keywords.error ? (
           <UnavailableBanner label="ce_keyword_candidates" error={keywords.error} />
         ) : keywords.rows.length === 0 ? (
           <EmptyState message="No keyword candidates for this campaign." />
         ) : (
-          <TableScroll>
-            <Table>
+          <TableScroll label="Keywords">
+            <Table className="[&_td]:align-top">
               <TableHeader>
                 <TableRow>
                   <TableHead>Keyword</TableHead>
-                  <TableHead>Kind</TableHead>
-                  <TableHead>Verdict</TableHead>
-                  <TableHead>Score</TableHead>
-                  <TableHead>Source Signal</TableHead>
+                  <TableHead>Source</TableHead>
+                  <TableHead numeric>
+                    Searches
+                    <br />
+                    per month
+                  </TableHead>
+                  <TableHead>Competition</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Relevance</TableHead>
+                  <TableHead>Signal it came from</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Review</TableHead>
                 </TableRow>
@@ -119,26 +138,51 @@ export default async function CampaignDetailPage({
               <TableBody>
                 {keywords.rows.map((k, i) => (
                   <TableRow key={`${k.keyword}-${i}`}>
-                    <TableCell className="whitespace-nowrap font-medium text-foreground">
+                    <TableCell rowHeader className="min-w-48 font-medium text-foreground">
                       {k.keyword}
+                      {k.match_type ? (
+                        <span className="block text-[13px] font-normal text-muted">
+                          {humanize(k.match_type)} match
+                        </span>
+                      ) : null}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={k.kind === "negative" ? "high" : "default"}>{k.kind ?? "new"}</Badge>
+                      <Badge variant={sourceVariant(k.keyword_source)}>
+                        {sourceLabel(k.keyword_source)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell numeric>{formatCount(k.avg_monthly_searches)}</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {k.competition ? humanize(k.competition) : "—"}
+                      {k.top_of_page_bid_low_inr !== null && k.top_of_page_bid_high_inr !== null ? (
+                        <span className="block text-xs text-muted">
+                          Bid ₹{k.top_of_page_bid_low_inr.toFixed(0)} to ₹
+                          {k.top_of_page_bid_high_inr.toFixed(0)}
+                        </span>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {k.kind === "negative" ? <Badge>Negative</Badge> : humanize(k.kind ?? "new")}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <Badge variant={verdictVariant(k.relevance_verdict)}>
+                        {k.relevance_verdict ? humanize(k.relevance_verdict) : "Not judged"}
+                      </Badge>
+                      {k.relevance_score !== null ? (
+                        <span className="ml-2 text-[13px] text-muted">{k.relevance_score.toFixed(2)}</span>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="min-w-56 max-w-sm text-[13px] text-muted">
+                      {k.source_signal ?? "—"}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={verdictVariant(k.relevance_verdict)}>{k.relevance_verdict ?? "—"}</Badge>
-                    </TableCell>
-                    <TableCell className="tabular-nums">
-                      {k.relevance_score !== null ? k.relevance_score.toFixed(2) : "—"}
-                    </TableCell>
-                    <TableCell className="max-w-80 text-xs text-muted">{k.source_signal ?? "—"}</TableCell>
-                    <TableCell>
-                      <Badge variant={statusVariant(k.status)}>{k.status ?? "—"}</Badge>
+                      <StatusBadge status={k.status} />
                     </TableCell>
                     <TableCell>
                       <ApproveRejectButtons
                         table="keyword_candidates"
                         status={k.status}
+                        label={k.keyword}
                         where={{
                           run_date: k.run_date ?? "",
                           run_id: k.run_id ?? "",
@@ -155,20 +199,20 @@ export default async function CampaignDetailPage({
         )}
       </section>
 
-      <section className="space-y-3">
-        <SectionHeading title="Ad Copy Drafts" />
+      <section>
+        <SectionHeading title="Ad copy" />
         {drafts.error ? (
           <UnavailableBanner label="ce_ad_copy_drafts" error={drafts.error} />
         ) : drafts.rows.length === 0 ? (
           <EmptyState message="No ad copy drafts for this campaign." />
         ) : (
-          <TableScroll>
-            <Table>
+          <TableScroll label="Ad copy drafts">
+            <Table className="[&_td]:align-top">
               <TableHeader>
                 <TableRow>
                   <TableHead>Asset</TableHead>
-                  <TableHead>Headline</TableHead>
-                  <TableHead>Description / CTA</TableHead>
+                  <TableHead>Headline or subject</TableHead>
+                  <TableHead>Description and call to action</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Review</TableHead>
                 </TableRow>
@@ -179,36 +223,39 @@ export default async function CampaignDetailPage({
                     <TableCell>
                       <Link
                         href={`/generation/${encodeURIComponent(segment)}/${encodeURIComponent(campaignName)}/${encodeURIComponent(d.asset_id)}`}
-                        className="font-mono text-xs text-accent hover:underline"
+                        className="break-all font-mono text-xs text-accent hover:underline"
                       >
                         {d.asset_id}
                       </Link>
                     </TableCell>
-                    <TableCell className="max-w-64 font-medium text-foreground">
+                    <TableCell rowHeader className="min-w-56 max-w-md font-medium text-foreground">
                       {d.linkedin_format ? (
-                        <span className="flex flex-col gap-1">
-                          <Badge variant="outline">
-                            {d.linkedin_format === "conversation" ? "Conversation Ad" : "InMail"}
+                        <>
+                          <Badge className="mr-2 align-middle">
+                            {d.linkedin_format === "conversation" ? "Conversation ad" : "InMail"}
                           </Badge>
-                          <span className="text-xs font-normal text-muted">
-                            {d.subject ?? "(open to view flow)"}
-                          </span>
-                        </span>
+                          {d.subject ?? (
+                            <span className="font-normal text-muted">Open the asset to read the flow</span>
+                          )}
+                        </>
                       ) : (
                         (d.headline ?? "—")
                       )}
                     </TableCell>
-                    <TableCell className="max-w-64 text-xs text-muted">
+                    <TableCell className="min-w-56 max-w-sm">
                       {d.description ?? "—"}
-                      {d.cta ? <span className="mt-0.5 block text-accent">{d.cta}</span> : null}
+                      {d.cta ? (
+                        <span className="mt-1 block text-[13px] text-muted">Call to action: {d.cta}</span>
+                      ) : null}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={statusVariant(d.status)}>{d.status ?? "—"}</Badge>
+                      <StatusBadge status={d.status} />
                     </TableCell>
                     <TableCell>
                       <ApproveRejectButtons
                         table="ad_copy_drafts"
                         status={d.status}
+                        label={d.subject ?? d.headline ?? d.asset_id}
                         where={{
                           run_date: d.run_date ?? "",
                           run_id: d.run_id ?? "",
@@ -225,15 +272,15 @@ export default async function CampaignDetailPage({
         )}
       </section>
 
-      <section className="space-y-3">
-        <SectionHeading title="Audience Angles" />
+      <section>
+        <SectionHeading title="Audience angles" />
         {angles.error ? (
           <UnavailableBanner label="ce_audience_angles" error={angles.error} />
         ) : angles.rows.length === 0 ? (
           <EmptyState message="No audience angles for this campaign." />
         ) : (
-          <TableScroll>
-            <Table>
+          <TableScroll label="Audience angles">
+            <Table className="[&_td]:align-top">
               <TableHeader>
                 <TableRow>
                   <TableHead>Asset</TableHead>
@@ -249,25 +296,26 @@ export default async function CampaignDetailPage({
                     <TableCell>
                       <Link
                         href={`/generation/${encodeURIComponent(segment)}/${encodeURIComponent(campaignName)}/${encodeURIComponent(a.asset_id)}`}
-                        className="font-mono text-xs text-accent hover:underline"
+                        className="break-all font-mono text-xs text-accent hover:underline"
                       >
                         {a.asset_id}
                       </Link>
                     </TableCell>
-                    <TableCell className="max-w-64">
+                    <TableCell className="min-w-64 max-w-md">
                       <span className="font-medium text-foreground">{a.angle_name}</span>
                       {a.angle_description ? (
-                        <span className="mt-0.5 block text-xs text-muted">{a.angle_description}</span>
+                        <span className="mt-0.5 block text-[13px] text-muted">{a.angle_description}</span>
                       ) : null}
                     </TableCell>
-                    <TableCell className="max-w-48 text-xs text-muted">{a.persona ?? "—"}</TableCell>
+                    <TableCell className="min-w-40 max-w-xs">{a.persona ?? "—"}</TableCell>
                     <TableCell>
-                      <Badge variant={statusVariant(a.status)}>{a.status ?? "—"}</Badge>
+                      <StatusBadge status={a.status} />
                     </TableCell>
                     <TableCell>
                       <ApproveRejectButtons
                         table="audience_angles"
                         status={a.status}
+                        label={a.angle_name ?? a.asset_id}
                         where={{
                           run_date: a.run_date ?? "",
                           run_id: a.run_id ?? "",
@@ -283,6 +331,7 @@ export default async function CampaignDetailPage({
           </TableScroll>
         )}
       </section>
-    </div>
+      </div>
+    </>
   );
 }

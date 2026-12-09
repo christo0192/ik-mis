@@ -1,19 +1,55 @@
-import { Breadcrumbs } from "@/components/breadcrumbs";
-import { SectionHeading } from "@/components/ui/misc";
-import { UnavailableBanner } from "@/components/ui/unavailable-banner";
-import { Badge, statusVariant } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import type { Metadata } from "next";
+
 import { ApproveRejectButtons } from "@/components/approve-reject-buttons";
+import { Breadcrumbs } from "@/components/breadcrumbs";
+import { BodyText, Field } from "@/components/review/parts";
+import { Badge, statusVariant } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { EmptyState, PageHeader } from "@/components/ui/misc";
+import { UnavailableBanner } from "@/components/ui/unavailable-banner";
 import { getAdCopyDraftByAssetId, getAudienceAngleByAssetId } from "@/lib/ce-queries";
-import { formatDate } from "@/lib/format";
+import { formatDate, humanize } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
-function Field({ label, value }: { label: string; value: React.ReactNode }) {
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ assetId: string }>;
+}): Promise<Metadata> {
+  const { assetId } = await params;
+  return { title: decodeURIComponent(assetId) };
+}
+
+/** Run and review facts under an asset. */
+function RunLine({
+  runDate,
+  runId,
+  reviewedBy,
+  reviewedAt,
+}: {
+  runDate: string | null;
+  runId: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+}) {
   return (
-    <div>
-      <p className="text-[11px] font-medium uppercase tracking-wide text-muted">{label}</p>
-      <div className="mt-1 text-sm leading-relaxed text-foreground/90">{value}</div>
+    <p className="flex flex-wrap gap-x-6 gap-y-1 border-t border-line-soft pt-4 text-[13px] text-muted">
+      <span>Run date {formatDate(runDate)}</span>
+      <span>
+        Run ID <span className="font-mono text-xs">{runId ?? "—"}</span>
+      </span>
+      {reviewedBy ? <span>Reviewed by {reviewedBy}</span> : null}
+      {reviewedAt ? <span>Reviewed on {formatDate(reviewedAt)}</span> : null}
+    </p>
+  );
+}
+
+function AssetHeading({ kind, status }: { kind: string; status: string | null }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <h2 className="text-[15px] font-semibold leading-5 text-foreground">{kind}</h2>
+      <Badge variant={statusVariant(status)}>{status ? humanize(status) : "No status"}</Badge>
     </div>
   );
 }
@@ -37,99 +73,92 @@ export default async function AssetDetailPage({
   const angle = angleResult.rows[0] ?? null;
 
   const crumbs = [
-    { label: "Generation", href: "/generation" },
+    { label: "Review queue", href: "/generation" },
     { label: segment, href: `/generation/${encodeURIComponent(segment)}` },
-    { label: campaignName, href: `/generation/${encodeURIComponent(segment)}/${encodeURIComponent(campaignName)}` },
+    {
+      label: campaignName,
+      href: `/generation/${encodeURIComponent(segment)}/${encodeURIComponent(campaignName)}`,
+    },
     { label: assetId },
   ];
 
-  if (draftResult.error && angleResult.error) {
-    return (
-      <div className="space-y-6">
-        <Breadcrumbs items={crumbs} />
-        <UnavailableBanner
-          label="ce_ad_copy_drafts / ce_audience_angles"
-          error={`${draftResult.error} | ${angleResult.error}`}
-        />
-      </div>
-    );
-  }
+  // An asset is either a draft or an angle, so one failed read is enough to make
+  // "nothing has this ID" unknowable. Each failed read gets its own notice.
+  const failedReads = (
+    <>
+      {draftResult.error ? (
+        <UnavailableBanner label="ce_ad_copy_drafts" error={draftResult.error} />
+      ) : null}
+      {angleResult.error ? (
+        <UnavailableBanner label="ce_audience_angles" error={angleResult.error} />
+      ) : null}
+    </>
+  );
+  const anyReadFailed = Boolean(draftResult.error || angleResult.error);
 
   if (!draft && !angle) {
     return (
-      <div className="space-y-6">
+      <>
         <Breadcrumbs items={crumbs} />
-        <SectionHeading title={assetId} description="Asset detail" />
-        <div className="rounded-xl border border-dashed border-border bg-surface p-8 text-center text-sm text-muted">
-          No asset with this ID was found in ad_copy_drafts or audience_angles.
-        </div>
-      </div>
+        <PageHeader title={assetId} className="[&_h1]:break-all" />
+        {anyReadFailed ? (
+          <div className="space-y-3">{failedReads}</div>
+        ) : (
+          <EmptyState message="No ad copy draft or audience angle has this ID." />
+        )}
+      </>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <>
       <Breadcrumbs items={crumbs} />
-      <SectionHeading title={assetId} description={`Asset detail — ${campaignName}`} />
+      <PageHeader title={assetId} description={campaignName} className="[&_h1]:break-all" />
 
-      {draft ? (
-        <Card>
-          <CardContent className="space-y-4 pt-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted">Ad Copy Draft</p>
-              <Badge variant={statusVariant(draft.status)}>{draft.status ?? "—"}</Badge>
-            </div>
+      <div className="max-w-4xl space-y-5">
+        {failedReads}
+        {draft ? (
+          <Card className="space-y-5 px-6 py-5">
+            <AssetHeading kind="Ad copy draft" status={draft.status} />
             {draft.linkedin_format ? (
-              <>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Field
-                    label="Format"
-                    value={
-                      <Badge variant="outline">
-                        {draft.linkedin_format === "conversation" ? "Conversation Ad" : "InMail"}
-                      </Badge>
-                    }
-                  />
-                  <Field label="CTA" value={draft.cta ?? "—"} />
-                  <Field label="Platform" value={draft.platform ?? "—"} />
-                  {draft.subject ? <Field label="Subject" value={draft.subject} /> : null}
-                </div>
-                <Field
-                  label="Body"
-                  value={
-                    <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap rounded-lg bg-white/[0.03] px-3 py-2 text-xs leading-relaxed text-foreground/90">
-                      {draft.body ?? "—"}
-                    </pre>
-                  }
-                />
-              </>
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+                <Field label="Format">
+                  {draft.linkedin_format === "conversation" ? "Conversation ad" : "InMail"}
+                </Field>
+                <Field label="Platform">{draft.platform ?? "—"}</Field>
+                {draft.subject ? <Field label="Subject">{draft.subject}</Field> : null}
+                <Field label="Call to action">{draft.cta ?? "—"}</Field>
+                <Field label="Message body" className="sm:col-span-2">
+                  <BodyText>{draft.body ?? "No body recorded"}</BodyText>
+                </Field>
+              </dl>
             ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="Headline" value={draft.headline ?? "—"} />
-                <Field label="CTA" value={draft.cta ?? "—"} />
-                <Field label="Primary text" value={draft.primary_text ?? "—"} />
-                <Field label="Description" value={draft.description ?? "—"} />
-                <Field label="Platform" value={draft.platform ?? "—"} />
-                <Field label="Edit distance" value={draft.edit_distance ?? "—"} />
-              </div>
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+                <Field label="Headline">{draft.headline ?? "—"}</Field>
+                <Field label="Call to action">{draft.cta ?? "—"}</Field>
+                <Field label="Primary text">{draft.primary_text ?? "—"}</Field>
+                <Field label="Description">{draft.description ?? "—"}</Field>
+                <Field label="Platform">{draft.platform ?? "—"}</Field>
+                <Field label="Edit distance">{draft.edit_distance ?? "—"}</Field>
+              </dl>
             )}
-            <Field
-              label="Grounding signal (source_signal)"
-              value={
-                <span className="block rounded-lg bg-white/[0.03] px-3 py-2 font-mono text-xs leading-relaxed text-foreground/80">
-                  {draft.source_signal ?? "—"}
+            <dl>
+              <Field label="Signal it came from">
+                <span className="block rounded-lg bg-sunken px-3 py-2 text-[13px] leading-5 text-secondary">
+                  {draft.source_signal ?? "No signal recorded"}
                 </span>
-              }
+              </Field>
+            </dl>
+            <RunLine
+              runDate={draft.run_date}
+              runId={draft.run_id}
+              reviewedBy={draft.reviewed_by}
+              reviewedAt={draft.reviewed_at}
             />
-            <div className="flex flex-wrap items-center gap-4 border-t border-border pt-3 text-xs text-muted">
-              <span>Run date: {formatDate(draft.run_date)}</span>
-              <span>Run ID: {draft.run_id ?? "—"}</span>
-              {draft.reviewed_by ? <span>Reviewed by: {draft.reviewed_by}</span> : null}
-              {draft.reviewed_at ? <span>Reviewed at: {formatDate(draft.reviewed_at)}</span> : null}
-            </div>
             <ApproveRejectButtons
               table="ad_copy_drafts"
               status={draft.status}
+              label={draft.subject ?? draft.headline ?? draft.asset_id}
               where={{
                 run_date: draft.run_date ?? "",
                 run_id: draft.run_id ?? "",
@@ -137,40 +166,35 @@ export default async function AssetDetailPage({
                 asset_id: draft.asset_id,
               }}
             />
-          </CardContent>
-        </Card>
-      ) : null}
+          </Card>
+        ) : null}
 
-      {angle ? (
-        <Card>
-          <CardContent className="space-y-4 pt-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted">Audience Angle</p>
-              <Badge variant={statusVariant(angle.status)}>{angle.status ?? "—"}</Badge>
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Angle" value={angle.angle_name} />
-              <Field label="Persona" value={angle.persona ?? "—"} />
-              <Field label="Platform" value={angle.platform ?? "—"} />
-            </div>
-            <Field label="Description" value={angle.angle_description ?? "—"} />
-            <Field
-              label="Grounding signal (source_signal)"
-              value={
-                <span className="block rounded-lg bg-white/[0.03] px-3 py-2 font-mono text-xs leading-relaxed text-foreground/80">
-                  {angle.source_signal ?? "—"}
+        {angle ? (
+          <Card className="space-y-5 px-6 py-5">
+            <AssetHeading kind="Audience angle" status={angle.status} />
+            <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+              <Field label="Angle">{angle.angle_name}</Field>
+              <Field label="Persona">{angle.persona ?? "—"}</Field>
+              <Field label="Platform">{angle.platform ?? "—"}</Field>
+              <Field label="Description" className="sm:col-span-2">
+                {angle.angle_description ?? "—"}
+              </Field>
+              <Field label="Signal it came from" className="sm:col-span-2">
+                <span className="block rounded-lg bg-sunken px-3 py-2 text-[13px] leading-5 text-secondary">
+                  {angle.source_signal ?? "No signal recorded"}
                 </span>
-              }
+              </Field>
+            </dl>
+            <RunLine
+              runDate={angle.run_date}
+              runId={angle.run_id}
+              reviewedBy={angle.reviewed_by}
+              reviewedAt={angle.reviewed_at}
             />
-            <div className="flex flex-wrap items-center gap-4 border-t border-border pt-3 text-xs text-muted">
-              <span>Run date: {formatDate(angle.run_date)}</span>
-              <span>Run ID: {angle.run_id ?? "—"}</span>
-              {angle.reviewed_by ? <span>Reviewed by: {angle.reviewed_by}</span> : null}
-              {angle.reviewed_at ? <span>Reviewed at: {formatDate(angle.reviewed_at)}</span> : null}
-            </div>
             <ApproveRejectButtons
               table="audience_angles"
               status={angle.status}
+              label={angle.angle_name ?? angle.asset_id}
               where={{
                 run_date: angle.run_date ?? "",
                 run_id: angle.run_id ?? "",
@@ -178,9 +202,9 @@ export default async function AssetDetailPage({
                 asset_id: angle.asset_id,
               }}
             />
-          </CardContent>
-        </Card>
-      ) : null}
-    </div>
+          </Card>
+        ) : null}
+      </div>
+    </>
   );
 }

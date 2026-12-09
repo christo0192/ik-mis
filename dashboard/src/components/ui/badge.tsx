@@ -14,15 +14,15 @@ type BadgeVariant =
   | "accent";
 
 const VARIANTS: Record<BadgeVariant, string> = {
-  default: "bg-white/5 text-foreground/80 border-white/10",
-  outline: "bg-transparent text-muted border-border",
-  critical: "bg-danger/15 text-danger border-danger/30",
-  high: "bg-warning/15 text-warning border-warning/30",
-  medium: "bg-white/5 text-muted border-white/10",
-  low: "bg-white/5 text-muted/80 border-white/10",
-  success: "bg-success/15 text-success border-success/30",
-  info: "bg-info/15 text-info border-info/30",
-  accent: "bg-accent/15 text-accent border-accent/30",
+  default: "bg-sunken text-secondary border-transparent",
+  outline: "border-border text-muted",
+  critical: "bg-danger-soft text-danger border-transparent",
+  high: "bg-warning-soft text-warning border-transparent",
+  medium: "bg-sunken text-secondary border-transparent",
+  low: "bg-sunken text-muted border-transparent",
+  success: "bg-success-soft text-success border-transparent",
+  info: "bg-info-soft text-info border-transparent",
+  accent: "bg-accent-soft text-accent-ink border-transparent",
 };
 
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
@@ -33,7 +33,7 @@ export function Badge({ className, variant = "default", ...props }: BadgeProps) 
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium whitespace-nowrap",
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium leading-4",
         VARIANTS[variant],
         className,
       )}
@@ -107,12 +107,12 @@ export function sourceLabel(source: string | null | undefined): string {
   }
 }
 
+/** Provenance is a category, not a state, so it never wears a status colour. */
 export function sourceVariant(source: string | null | undefined): BadgeVariant {
   switch ((source ?? "").toLowerCase()) {
     case "keyword_planner":
-      return "high";
     case "both":
-      return "success";
+      return "default";
     default:
       return "outline";
   }

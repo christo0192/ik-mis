@@ -14,7 +14,7 @@ export function ExtLink({
   className?: string;
   label?: string;
 }) {
-  if (!href) return <span className="text-slate-400">—</span>;
+  if (!href) return <span className="text-muted">—</span>;
   return (
     <a
       href={href}
@@ -32,49 +32,112 @@ export function ExtLink({
         className="h-3 w-3"
         fill="none"
         stroke="currentColor"
-        strokeWidth="2"
+        strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       >
         <path d="M7 17 17 7" />
         <path d="M7 7h10v10" />
       </svg>
+      <span className="sr-only">(opens in a new tab)</span>
     </a>
   );
 }
 
-/** Page-level section heading with optional description. */
+/** The one h1 of a page: what this screen is, and one line on what it covers. */
+export function PageHeader({
+  title,
+  description,
+  children,
+  className,
+}: {
+  title: string;
+  description?: React.ReactNode;
+  /** Right-aligned controls for the page (filters, links). */
+  children?: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3", className)}>
+      <div className="min-w-0">
+        <h1 className="text-[22px] font-semibold leading-7 tracking-[-0.01em] text-foreground">
+          {title}
+        </h1>
+        {description ? (
+          <p className="mt-1 max-w-[72ch] text-[13px] text-muted">{description}</p>
+        ) : null}
+      </div>
+      {children ? <div className="flex flex-wrap items-center gap-3">{children}</div> : null}
+    </div>
+  );
+}
+
+/** Heading for a section inside a page (h2). */
 export function SectionHeading({
   title,
   description,
   className,
 }: {
   title: string;
-  description?: string;
+  description?: React.ReactNode;
   className?: string;
 }) {
   return (
-    <div className={cn("mb-5", className)}>
-      <h2 className="text-lg font-semibold tracking-[-.025em] text-foreground">
-        {title}
-      </h2>
+    <div className={cn("mb-3", className)}>
+      <h2 className="text-[15px] font-semibold leading-5 text-foreground">{title}</h2>
       {description ? (
-        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-muted">{description}</p>
+        <p className="mt-0.5 max-w-[72ch] text-[13px] text-muted">{description}</p>
       ) : null}
     </div>
   );
 }
 
-/** Centered empty-state for when a query returns no rows. */
+/** The query ran and returned nothing. */
 export function EmptyState({ message }: { message: string }) {
   return (
-    <div className="flex min-h-32 items-center justify-center rounded-xl border border-dashed border-border bg-surface p-8 text-center text-sm text-muted">
+    <div className="rounded-xl border border-dashed border-border px-6 py-10 text-center text-[13px] text-muted">
       {message}
     </div>
   );
 }
 
-/** Compact KPI / metric card with tabular figures and an optional accent. */
+const KPI_COLUMNS: Record<2 | 3 | 4 | 5, string> = {
+  2: "sm:grid-cols-2",
+  3: "sm:grid-cols-3",
+  4: "lg:grid-cols-4",
+  5: "sm:grid-cols-3 lg:grid-cols-5",
+};
+
+/**
+ * A row of headline figures in one panel, separated by hairlines rather than
+ * drawn as separate cards. The 1px gaps over the border colour are the dividers.
+ */
+export function KpiStrip({
+  columns = 4,
+  className,
+  children,
+}: {
+  columns?: 2 | 3 | 4 | 5;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        "grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border",
+        KPI_COLUMNS[columns],
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * One headline figure: a label, the number, and a line of context. The number
+ * is plain ink; only a real warning or failure colours it.
+ */
 export function KpiCard({
   label,
   value,
@@ -83,34 +146,34 @@ export function KpiCard({
 }: {
   label: string;
   value: React.ReactNode;
-  hint?: string;
+  hint?: React.ReactNode;
   accent?: "default" | "emerald" | "indigo" | "warning" | "danger";
 }) {
   const valueColor =
-    accent === "emerald"
-      ? "text-success"
-      : accent === "indigo"
-        ? "text-accent"
-        : accent === "warning"
-          ? "text-warning"
-          : accent === "danger"
-            ? "text-danger"
-            : "text-foreground";
+    accent === "warning" ? "text-warning" : accent === "danger" ? "text-danger" : "text-foreground";
   return (
-    <div className="rounded-2xl border border-white/[.08] bg-[linear-gradient(145deg,rgba(255,255,255,.045),rgba(255,255,255,.012))] p-4 shadow-[0_16px_45px_rgba(0,0,0,.2)] transition duration-300 hover:-translate-y-0.5 hover:border-violet-300/20">
-      <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-        {label}
-      </p>
+    <div className="bg-surface px-6 py-5">
+      <p className="text-[13px] text-secondary">{label}</p>
       <p
         className={cn(
-          "mt-1 text-2xl font-semibold tracking-tight tabular-nums",
+          "my-1 text-[28px] font-medium leading-9 tracking-[-0.015em]",
           valueColor,
         )}
       >
         {value}
       </p>
-      {hint ? <p className="mt-0.5 text-[11px] text-muted">{hint}</p> : null}
+      {hint ? <p className="text-[13px] text-muted">{hint}</p> : null}
     </div>
+  );
+}
+
+/** Shared look for filter chips, whether rendered by a server or a client component. */
+export function chipClass(active: boolean): string {
+  return cn(
+    "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] transition-colors duration-150",
+    active
+      ? "border-foreground bg-foreground font-medium text-on-ink"
+      : "border-border bg-surface text-secondary hover:text-foreground",
   );
 }
 
@@ -125,14 +188,14 @@ export function ChipList({
   className?: string;
 }) {
   if (!items || items.length === 0) {
-    return <span className="text-sm text-muted/70">{emptyText}</span>;
+    return <span className="text-sm text-muted">{emptyText}</span>;
   }
   return (
     <div className={cn("flex flex-wrap gap-1.5", className)}>
       {items.map((item, i) => (
         <span
           key={`${item}-${i}`}
-          className="inline-flex items-center rounded-md bg-white/5 px-2 py-0.5 text-xs font-medium text-foreground/70"
+          className="inline-flex items-center rounded-md bg-sunken px-2 py-0.5 text-xs font-medium leading-4 text-secondary"
         >
           {item}
         </span>

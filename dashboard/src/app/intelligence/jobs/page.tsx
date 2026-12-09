@@ -1,6 +1,10 @@
+import type { Metadata } from "next";
+
 import { BarChartCard } from "@/components/charts/bar-chart-card";
 import { SplitChartCard } from "@/components/charts/split-chart-card";
 import { Badge } from "@/components/ui/badge";
+import { EmptyState, ExtLink, KpiCard, KpiStrip, SectionHeading } from "@/components/ui/misc";
+import { Pagination, pageSlice } from "@/components/ui/pagination";
 import {
   Table,
   TableBody,
@@ -10,7 +14,9 @@ import {
   TableRow,
   TableScroll,
 } from "@/components/ui/table";
-import { SectionHeading, ExtLink, EmptyState, KpiCard } from "@/components/ui/misc";
+import { UnavailableBanner } from "@/components/ui/unavailable-banner";
+import { attempt, firstError } from "@/lib/attempt";
+import { formatCount, formatDate, formatSalaryRange } from "@/lib/format";
 import {
   getJobs,
   getJobsByFamily,
@@ -19,153 +25,154 @@ import {
   getJobStats,
   getTopSkills,
 } from "@/lib/queries";
-import { formatDate, formatSalaryRange } from "@/lib/format";
-import { Pagination, pageSlice } from "@/components/ui/pagination";
 
 export const dynamic = "force-dynamic";
 
-export default async function JobsPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
+export const metadata: Metadata = { title: "Job market" };
+
+export default async function JobsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
   const sp = await searchParams;
   const [jobs, stats, byRole, byFamily, byTier, topSkills] = await Promise.all([
-    getJobs(),
-    getJobStats(),
-    getJobsByRole(),
-    getJobsByFamily(),
-    getJobsByTier(),
-    getTopSkills(15),
+    attempt(getJobs, []),
+    attempt(getJobStats, null),
+    attempt(getJobsByRole, []),
+    attempt(getJobsByFamily, []),
+    attempt(getJobsByTier, []),
+    attempt(() => getTopSkills(15), []),
   ]);
 
-  const emergingPct =
-    stats.total > 0 ? Math.round((stats.emerging / stats.total) * 100) : 0;
-
-  const roleData = byRole.slice(0, 14).map((r) => ({
+  const chartError = firstError(byRole, byFamily, byTier, topSkills);
+  const roleData = byRole.value.slice(0, 14).map((r) => ({
     label: r.normalized_role,
     value: r.count,
     secondary: r.emerging_count,
   }));
-  const skillData = topSkills.map((s) => ({ label: s.key, value: s.count }));
-  const familyData = byFamily.map((f) => ({ label: f.key, value: f.count }));
-  const tierData = byTier.map((t) => ({ label: t.key, value: t.count }));
-  const paged = pageSlice(jobs, Number(sp.page) || 1);
+  const skillData = topSkills.value.map((s) => ({ label: s.key, value: s.count }));
+  const familyData = byFamily.value.map((f) => ({ label: f.key, value: f.count }));
+  const tierData = byTier.value.map((t) => ({ label: t.key, value: t.count }));
+  const paged = pageSlice(jobs.value, Number(sp.page) || 1);
 
   return (
     <div className="space-y-8">
-      <SectionHeading
-        title="Job Market Demand"
-        description={`${jobs.length} postings in the latest snapshot. Bars show total demand; darker = emerging-heavy roles.`}
-      />
+      <section>
+        <SectionHeading
+          title="Job market demand"
+          description="Job postings collected in the latest research run: which roles and skills employers are hiring for."
+        />
+        {stats.error || !stats.value ? (
+          <UnavailableBanner label="job posting totals" error={stats.error ?? "No totals returned"} />
+        ) : (
+          <KpiStrip>
+            <KpiCard label="Postings" value={formatCount(stats.value.total)} />
+            <KpiCard label="Distinct roles" value={formatCount(stats.value.role_count)} />
+            <KpiCard
+              label="Emerging roles"
+              value={
+                stats.value.total > 0
+                  ? `${Math.round((stats.value.emerging / stats.value.total) * 100)}%`
+                  : "—"
+              }
+              hint={`${formatCount(stats.value.emerging)} of the postings`}
+            />
+            <KpiCard
+              label="Within the tracking window"
+              value={formatCount(stats.value.in_window)}
+              hint="Postings recent enough to count"
+            />
+          </KpiStrip>
+        )}
+      </section>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <KpiCard label="Total Postings" value={stats.total.toLocaleString("en-IN")} />
-        <KpiCard label="Distinct Roles" value={stats.role_count.toLocaleString("en-IN")} />
-        <KpiCard
-          label="Emerging"
-          value={`${emergingPct}%`}
-          hint={`${stats.emerging.toLocaleString("en-IN")} postings`}
-          accent="emerald"
-        />
-        <KpiCard
-          label="In Window"
-          value={stats.in_window.toLocaleString("en-IN")}
-          hint="within tracking window"
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <BarChartCard
-          title="Demand by Role"
-          description="Postings per normalized role (top 14)."
-          data={roleData}
-          layout="horizontal"
-          valueName="Postings"
-          secondaryName="Emerging"
-          highlightSecondary
-          height={Math.max(280, roleData.length * 26)}
-        />
-        <BarChartCard
-          title="Top Skills in Demand"
-          description="Skill mentions across postings (UNNEST, top 15)."
-          data={skillData}
-          layout="horizontal"
-          color="#0ea5e9"
-          valueName="Mentions"
-          height={Math.max(280, skillData.length * 26)}
-        />
-        <SplitChartCard
-          title="Role Family Split"
-          description="Share of postings by role family."
-          data={familyData}
-        />
-        <SplitChartCard
-          title="Company Tier Split"
-          description="Share of postings by company tier."
-          data={tierData}
-        />
-      </div>
+      {chartError ? (
+        <UnavailableBanner label="job posting breakdowns" error={chartError} />
+      ) : (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <BarChartCard
+            title="Postings by role"
+            description="The 14 roles with the most postings."
+            data={roleData}
+            valueName="postings"
+            formatSecondary={(n) => `${formatCount(n)} emerging`}
+            highlightLabel="Half or more are emerging"
+          />
+          <BarChartCard
+            title="Skills asked for most"
+            description="How many postings mention each skill, top 15."
+            data={skillData}
+            valueName="mentions"
+          />
+          <SplitChartCard
+            title="Postings by role family"
+            description="Share of all postings."
+            data={familyData}
+          />
+          <SplitChartCard
+            title="Postings by company tier"
+            description="Share of all postings."
+            data={tierData}
+          />
+        </div>
+      )}
 
       <section>
-        <SectionHeading title="Postings" description="Latest snapshot, ranked by applicant interest." />
-        {jobs.length === 0 ? (
-          <EmptyState message="No job postings in the latest snapshot." />
+        <SectionHeading title="Postings" description="Ranked by applicant interest." />
+        {jobs.error ? (
+          <UnavailableBanner label="job postings" error={jobs.error} />
+        ) : jobs.value.length === 0 ? (
+          <EmptyState message="The latest research run has no job postings." />
         ) : (
-          <TableScroll>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Title</TableHead>
-                  <TableHead>Company</TableHead>
-                  <TableHead>Tier</TableHead>
-                  <TableHead>Seniority</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Salary (INR)</TableHead>
-                  <TableHead>Posted</TableHead>
-                  <TableHead>Link</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {paged.items.map((j, i) => (
-                  <TableRow key={`${j.title}-${j.company}-${i}`}>
-                    <TableCell className="max-w-72">
-                      <span className="font-medium text-foreground">
-                        {j.title ?? "—"}
-                      </span>
-                      {j.is_emerging ? (
-                        <Badge variant="success" className="ml-2 align-middle">
-                          Emerging
-                        </Badge>
-                      ) : null}
-                      {j.normalized_role ? (
-                        <span className="mt-0.5 block text-xs text-muted">
-                          {j.normalized_role}
-                        </span>
-                      ) : null}
-                    </TableCell>
-                    <TableCell>{j.company ?? "—"}</TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{j.company_tier ?? "—"}</Badge>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {j.seniority_level ?? "—"}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {j.employment_type ?? "—"}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {formatSalaryRange(j.salary_min_inr, j.salary_max_inr)}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {formatDate(j.posted_date)}
-                    </TableCell>
-                    <TableCell>
-                      <ExtLink href={j.reference_url} label="View" />
-                    </TableCell>
+          <>
+            <TableScroll label="Job postings">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Title</TableHead>
+                    <TableHead>Company</TableHead>
+                    <TableHead>Tier</TableHead>
+                    <TableHead>Seniority</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Salary</TableHead>
+                    <TableHead>Posted</TableHead>
+                    <TableHead>Source</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableScroll>
+                </TableHeader>
+                <TableBody>
+                  {paged.items.map((j, i) => (
+                    <TableRow key={`${j.title}-${j.company}-${i}`}>
+                      <TableCell className="min-w-56 max-w-sm">
+                        <span className="font-medium text-foreground">{j.title ?? "—"}</span>
+                        {j.is_emerging ? (
+                          <Badge variant="accent" className="ml-2 align-middle">
+                            Emerging
+                          </Badge>
+                        ) : null}
+                        {j.normalized_role ? (
+                          <span className="mt-0.5 block text-[13px] text-muted">{j.normalized_role}</span>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>{j.company ?? "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap">{j.company_tier ?? "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap">{j.seniority_level ?? "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap">{j.employment_type ?? "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {formatSalaryRange(j.salary_min_inr, j.salary_max_inr)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">{formatDate(j.posted_date)}</TableCell>
+                      <TableCell>
+                        <ExtLink href={j.reference_url} label="View" />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableScroll>
+            <Pagination page={paged.page} totalPages={paged.totalPages} total={jobs.value.length} />
+          </>
         )}
-        <Pagination page={paged.page} totalPages={paged.totalPages} total={jobs.length} />
       </section>
     </div>
   );

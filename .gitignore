@@ -22,3 +22,6 @@ generation/exports/*.csv
 
 # Local Claude Code session/tooling state (scheduled-wakeup locks etc.)
 .claude/
+
+# Playwright MCP browser-session output (screenshots, console logs)
+.playwright-mcp/

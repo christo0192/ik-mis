@@ -10,10 +10,12 @@ export function QueryTabs({
   options,
   paramName = "tab",
   defaultValue,
+  ariaLabel = "Views",
 }: {
   options: Array<{ value: string; label: string; count?: number }>;
   paramName?: string;
   defaultValue: string;
+  ariaLabel?: string;
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -23,12 +25,17 @@ export function QueryTabs({
     const params = new URLSearchParams(searchParams.toString());
     if (value === defaultValue) params.delete(paramName);
     else params.set(paramName, value);
+    // A different view has its own page count: start it at page 1.
+    params.delete("page");
     const qs = params.toString();
     return qs ? `${pathname}?${qs}` : pathname;
   }
 
   return (
-    <nav className="flex flex-wrap gap-1 border-b border-border" aria-label="Review queue tabs">
+    <nav
+      className="scroll-thin relative flex gap-6 overflow-x-auto border-b border-border"
+      aria-label={ariaLabel}
+    >
       {options.map((opt) => {
         const active = current === opt.value;
         return (
@@ -36,27 +43,29 @@ export function QueryTabs({
             key={opt.value}
             href={hrefFor(opt.value)}
             aria-current={active ? "page" : undefined}
-            className={cn(
-              "-mb-px flex items-center gap-1.5 rounded-t-md border-b-2 px-3 py-2 text-sm font-medium transition-colors",
-              active
-                ? "border-accent text-accent"
-                : "border-transparent text-muted hover:text-foreground",
-            )}
+            className={tabClass(active)}
           >
             {opt.label}
             {opt.count !== undefined ? (
-              <span
-                className={cn(
-                  "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
-                  active ? "bg-accent/20 text-accent" : "bg-white/5 text-muted",
-                )}
-              >
-                {opt.count}
+              <span className="text-xs font-normal text-muted">
+                <span className="sr-only">, </span>
+                {opt.count.toLocaleString("en-IN")}
+                <span className="sr-only"> {opt.count === 1 ? "item" : "items"}</span>
               </span>
             ) : null}
           </Link>
         );
       })}
     </nav>
+  );
+}
+
+/** Underline tab look shared with the Market intelligence section tabs. */
+export function tabClass(active: boolean): string {
+  return cn(
+    "-mb-px flex shrink-0 items-baseline gap-2 border-b-2 pb-3 text-sm font-medium transition-colors duration-150 focus-visible:-outline-offset-2",
+    active
+      ? "border-foreground text-foreground"
+      : "border-transparent text-secondary hover:text-foreground",
   );
 }
